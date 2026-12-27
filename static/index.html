@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Darwin's Engine</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="window">
+
+  <div class="titlebar">
+    <svg class="app-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1" y="1" width="14" height="14" fill="#d4d0c8" stroke="#404040"/>
+      <path d="M3 12 L6 8 L9 10 L13 4" fill="none" stroke="#0000c0" stroke-width="1.6"/>
+      <path d="M3 13 L6 11 L9 12 L13 9" fill="none" stroke="#c00000" stroke-width="1.2"/>
+    </svg>
+    <span class="title">Darwin's Engine - Evolutionary Algorithm Discovery Laboratory &nbsp;v1.0</span>
+    <span class="caption-buttons" aria-hidden="true">
+      <span class="cbtn">_</span><span class="cbtn">&#9633;</span><span class="cbtn close">&#215;</span>
+    </span>
+  </div>
+
+  <div class="menubar" id="menubar"></div>
+
+  <div class="toolbar">
+    <button class="tool" id="b-start"><svg viewBox="0 0 20 20"><path d="M5 3 L16 10 L5 17 Z" fill="#1a9a1a" stroke="#0b5a0b"/></svg><span>Start</span></button>
+    <button class="tool" id="b-pause"><svg viewBox="0 0 20 20"><rect x="4" y="3" width="4.5" height="14" fill="#2a4fc0" stroke="#15286a"/><rect x="11" y="3" width="4.5" height="14" fill="#2a4fc0" stroke="#15286a"/></svg><span>Pause</span></button>
+    <span class="tsep"></span>
+    <button class="tool" id="b-stop"><svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" fill="#d62020" stroke="#7a0e0e"/></svg><span>Stop</span></button>
+    <button class="tool" id="b-step"><svg viewBox="0 0 20 20"><path d="M3 3 L12 10 L3 17 Z" fill="#7a7a7a" stroke="#404040"/><rect x="13" y="3" width="3.5" height="14" fill="#7a7a7a" stroke="#404040"/></svg><span>Step</span></button>
+    <span class="tsep"></span>
+    <span class="toolbar-note" id="toolbar-note">Experiment: Sorting (N = 6)</span>
+  </div>
+
+  <div class="tabstrip"><div class="tab active">Evolution</div></div>
+
+  <div class="tabpage">
+    <div class="grid">
+
+      <fieldset class="group g-chart">
+        <legend>Fitness Over Generations</legend>
+        <div class="sunken chart-host" id="chart"></div>
+      </fieldset>
+
+      <fieldset class="group g-best">
+        <legend>Current Best Individual</legend>
+        <dl class="facts">
+          <dt>Generation:</dt><dd id="v-gen">-</dd>
+          <dt>Best fitness:</dt><dd id="v-best" class="green">-</dd>
+          <dt>Average fitness:</dt><dd id="v-mean">-</dd>
+          <dt>Correctness:</dt><dd id="v-corr">-</dd>
+          <dt>Size (nodes):</dt><dd id="v-size">-</dd>
+          <dt>Database ID:</dt><dd id="v-exp">-</dd>
+        </dl>
+        <div class="summary" id="summary"></div>
+      </fieldset>
+
+      <fieldset class="group g-log">
+        <legend>Evolution Log</legend>
+        <div class="sunken log" id="log"></div>
+      </fieldset>
+
+      <fieldset class="group g-params" id="params">
+        <legend>Evolution Parameters</legend>
+        <div class="form">
+          <label for="f-pop">Population size:</label><input id="f-pop" type="number" min="10" max="300" value="100">
+          <label for="f-mut">Mutation rate:</label><span class="with-unit"><input id="f-mut" type="number" min="0" max="100" step="1" value="30"> %</span>
+          <label for="f-cross">Crossover rate:</label><span class="with-unit"><input id="f-cross" type="number" min="0" max="100" step="1" value="70"> %</span>
+          <label for="f-gens">Max generations:</label><input id="f-gens" type="number" min="1" max="2000" value="200">
+          <label for="f-eseed">Evolution seed:</label><input id="f-eseed" type="number" min="0" value="1">
+          <label for="f-dseed">Dataset seed:</label><input id="f-dseed" type="number" min="0" value="1">
+          <label for="f-oob">Out-of-bounds:</label>
+          <select id="f-oob"><option value="noop">noop (soft fault)</option><option value="terminate">terminate</option></select>
+          <span></span><label class="check"><input id="f-store" type="checkbox"> allow STORE</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="group g-fixed">
+        <legend>VM Configuration (V1)</legend>
+        <dl class="facts tight" id="fixed"></dl>
+      </fieldset>
+
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <div class="spanel grow" id="s-state">Ready</div>
+    <div class="spanel" id="s-gen">Generation: -</div>
+    <div class="spanel" id="s-pop">Population: -</div>
+    <div class="spanel" id="s-best">Best Fitness: -</div>
+    <div class="spanel" id="s-time">Time Elapsed: 00:00:00</div>
+  </div>
+</div>
+
+<div id="dialog-host"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

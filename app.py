@@ -1,0 +1,156 @@
+"""Darwin's Engine, web interface.
+
+Start it with:        python app.py
+It opens your browser at http://127.0.0.1:8000
+Options:              python app.py 8001            (use another port)
+                      python app.py --no-browser    (do not open the browser)
+
+This file only connects the web page to the engine. All evolution logic lives in
+the engine files, which know nothing about the web.
+"""
+import platform
+import sys
+import threading
+import webbrowser
+from pathlib import Path
+from typing import Literal
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from evolution import Config, ENGINE_VERSION
+from genome import N, NUM_REGISTERS, MAX_LOOP_COUNT
+from runner import Runner, Conflict
+from validator import MAX_DEPTH, MAX_PROGRAM_SIZE
+from vm import MAX_OPS
+
+BASE = Path(__file__).resolve().parent
+DB_PATH = str(BASE / "darwins_engine.db")
+
+app = FastAPI(title="Darwin's Engine")
+runner = Runner(DB_PATH)
+
+
+class Params(BaseModel):
+    """What the Parameters box sends. Rates are percentages here."""
+    population_size: int = Field(100, ge=10, le=300)
+    max_generations: int = Field(200, ge=1, le=2000)
+    mutation_rate_pct: float = Field(30, ge=0, le=100)
+    crossover_rate_pct: float = Field(70, ge=0, le=100)
+    evolution_seed: int = Field(1, ge=0, le=2**31 - 1)
+    dataset_seed: int = Field(1, ge=0, le=2**31 - 1)
+    allow_store: bool = False
+    oob_policy: Literal["noop", "terminate"] = "noop"
+
+    def to_config(self) -> Config:
+        return Config(
+            evolution_seed=self.evolution_seed,
+            dataset_seed=self.dataset_seed,
+            population_size=self.population_size,
+            max_generations=self.max_generations,
+            crossover_rate=round(self.crossover_rate_pct / 100, 6),
+            mutation_rate=round(self.mutation_rate_pct / 100, 6),
+            allow_store=self.allow_store,
+            oob_policy=self.oob_policy,
+        )
+
+
+def _conflict(exc: Conflict):
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+@app.get("/")
+def index():
+    return FileResponse(BASE / "static" / "index.html")
+
+
+@app.get("/api/info")
+def info():
+    c = Config()
+    return {
+        "engine_version": ENGINE_VERSION,
+        "python_version": platform.python_version(),
+        "spec": "V1.7",
+        "database": DB_PATH,
+        "defaults": {
+            "population_size": c.population_size,
+            "max_generations": c.max_generations,
+            "mutation_rate_pct": c.mutation_rate * 100,
+            "crossover_rate_pct": c.crossover_rate * 100,
+            "evolution_seed": c.evolution_seed,
+            "dataset_seed": c.dataset_seed,
+        },
+        "fixed": {
+            "array_size": N,
+            "registers": NUM_REGISTERS,
+            "max_operations": MAX_OPS,
+            "max_depth": MAX_DEPTH,
+            "max_size": MAX_PROGRAM_SIZE,
+            "loop_min": 1,
+            "loop_max": MAX_LOOP_COUNT,
+            "tournament_size": c.tournament_size,
+            "elitism": c.elitism,
+        },
+    }
+
+
+@app.get("/api/state")
+def state():
+    return runner.snapshot()
+
+
+@app.post("/api/start")
+def start(p: Params):
+    try:
+        runner.start(p.to_config())
+    except Conflict as exc:
+        raise _conflict(exc)
+    return {"ok": True}
+
+
+@app.post("/api/pause")
+def pause():
+    try:
+        runner.pause()
+    except Conflict as exc:
+        raise _conflict(exc)
+    return {"ok": True}
+
+
+@app.post("/api/step")
+def step(p: Params):
+    try:
+        runner.step(p.to_config())
+    except Conflict as exc:
+        raise _conflict(exc)
+    return {"ok": True}
+
+
+@app.post("/api/stop")
+def stop():
+    try:
+        runner.stop()
+    except Conflict as exc:
+        raise _conflict(exc)
+    return {"ok": True}
+
+
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+
+
+def main():
+    args = sys.argv[1:]
+    port = next((int(a) for a in args if a.isdigit()), 8000)
+    url = f"http://127.0.0.1:{port}"
+    if "--no-browser" not in args:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    print(f"Darwin's Engine is running at {url}")
+    print("Leave this window open while you use it. Press Ctrl+C here to quit.")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
