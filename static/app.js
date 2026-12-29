@@ -6,9 +6,12 @@ const IDLE = ["idle", "finished", "stopped", "failed"];
 
 let info = null;        // fixed facts from the server
 let snap = null;        // latest state from the server
+let best = null;        // the Best Individual tab's data (tree, pseudo code, test cases)
+let bestKey = "";       // which version of it is on screen
 let shownLog = 0;       // how many log lines are already on screen
-let drawnPoints = -1;   // chart redraw only when something changed
-let drawnSize = "";
+let drawnChart = "";    // charts are redrawn only when something changed
+let drawnHist = "";
+let activeTab = "evo";
 
 /* ------------------------------------------------------------------ talking to the server */
 async function api(path, method = "GET", body = null) {
@@ -101,6 +104,7 @@ function can(kind, state) {
 function doAction(name) {
   if (name === "reset") { if (info) writeForm(info.defaults); return; }
   if (name === "about") { showAbout(); return; }
+  if (name === "tab-evo" || name === "tab-best") { showTab(name.slice(4)); return; }
   act(name);
 }
 
@@ -109,10 +113,22 @@ $("b-pause").onclick = () => act("pause");
 $("b-stop").onclick = () => act("stop");
 $("b-step").onclick = () => act("step");
 
+/* ------------------------------------------------------------------ tabs */
+function showTab(name) {
+  activeTab = name;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  $("page-evo").classList.toggle("active", name === "evo");
+  $("page-best").classList.toggle("active", name === "best");
+  drawnChart = ""; drawnHist = "";          // the charts have a size again: redraw them
+  render();
+}
+document.querySelectorAll(".tab").forEach((t) => { t.onclick = () => showTab(t.dataset.tab); });
+
 /* ------------------------------------------------------------------ menus */
 const MENUS = [
   ["File", [["Reset Parameters", "reset"]]],
   ["Experiment", [["Start", "start"], ["Pause", "pause"], ["Stop", "stop"], ["-"], ["Step", "step"]]],
+  ["View", [["Evolution", "tab-evo"], ["Best Individual", "tab-best"]]],
   ["Help", [["About Darwin's Engine...", "about"]]],
 ];
 let openMenu = null;
@@ -151,9 +167,9 @@ function toggleMenu(idx, titleEl, forceOpen = false) {
     }
     const it = document.createElement("div");
     it.className = "menu-item";
-    const enabled = ["reset", "about"].includes(action)
-      ? (action !== "reset" || IDLE.includes(state))
-      : can(action, state);
+    let enabled = true;
+    if (["start", "pause", "stop", "step"].includes(action)) enabled = can(action, state);
+    if (action === "reset") enabled = IDLE.includes(state);
     if (!enabled) it.classList.add("disabled");
     it.textContent = label;
     it.onclick = (ev) => { ev.stopPropagation(); closeMenu(); doAction(action); };
@@ -194,12 +210,13 @@ function showAbout() {
     `Database: ${i.database || "?"}`);
 }
 
-/* ------------------------------------------------------------------ chart */
+/* ------------------------------------------------------------------ charts */
 function niceStep(raw) {
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
   const f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
 }
+const FONT = 'font-family="Tahoma, Verdana, sans-serif" font-size="11"';
 
 function drawChart() {
   const host = $("chart");
@@ -211,21 +228,20 @@ function drawChart() {
   const pw = w - m.l - m.r, ph = h - m.t - m.b;
   const X = (g) => m.l + (g / maxGen) * pw;
   const Y = (f) => m.t + (1 - Math.min(100, Math.max(0, f)) / 100) * ph;
-  const font = 'font-family="Tahoma, Verdana, sans-serif" font-size="11"';
   let s = `<svg width="${w}" height="${h}" xmlns="http://www.w3.org/2000/svg">`;
 
   for (let v = 0; v <= 100; v += 20) {
     s += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e2e2"/>`;
-    s += `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" ${font}>${v}</text>`;
+    s += `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" ${FONT}>${v}</text>`;
   }
   const step = niceStep(maxGen / 8);
   for (let g = 0; g <= maxGen; g += step) {
     s += `<line x1="${X(g)}" x2="${X(g)}" y1="${m.t}" y2="${m.t + ph}" stroke="#eeeeee"/>`;
-    s += `<text x="${X(g)}" y="${m.t + ph + 15}" text-anchor="middle" ${font}>${g}</text>`;
+    s += `<text x="${X(g)}" y="${m.t + ph + 15}" text-anchor="middle" ${FONT}>${g}</text>`;
   }
   s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="#808080"/>`;
-  s += `<text x="${m.l + pw / 2}" y="${h - 6}" text-anchor="middle" ${font}>Generation</text>`;
-  s += `<text transform="translate(13 ${m.t + ph / 2}) rotate(-90)" text-anchor="middle" ${font}>Fitness (0 - 100)</text>`;
+  s += `<text x="${m.l + pw / 2}" y="${h - 6}" text-anchor="middle" ${FONT}>Generation</text>`;
+  s += `<text transform="translate(13 ${m.t + ph / 2}) rotate(-90)" text-anchor="middle" ${FONT}>Fitness (0 - 100)</text>`;
 
   const line = (idx, color) => {
     if (!hist.length) return "";
@@ -240,13 +256,155 @@ function drawChart() {
   const lx = w - m.r - 128, ly = m.t + ph - 52;
   s += `<rect x="${lx}" y="${ly}" width="118" height="42" fill="#fff" stroke="#808080"/>`;
   s += `<line x1="${lx + 8}" x2="${lx + 32}" y1="${ly + 14}" y2="${ly + 14}" stroke="#1030d0" stroke-width="2"/>`;
-  s += `<text x="${lx + 38}" y="${ly + 18}" ${font}>Best Fitness</text>`;
+  s += `<text x="${lx + 38}" y="${ly + 18}" ${FONT}>Best Fitness</text>`;
   s += `<line x1="${lx + 8}" x2="${lx + 32}" y1="${ly + 30}" y2="${ly + 30}" stroke="#d01010" stroke-width="2"/>`;
-  s += `<text x="${lx + 38}" y="${ly + 34}" ${font}>Average Fitness</text>`;
+  s += `<text x="${lx + 38}" y="${ly + 34}" ${FONT}>Average Fitness</text>`;
   s += "</svg>";
   host.innerHTML = s;
-  drawnPoints = hist.length;
-  drawnSize = w + "x" + h + ":" + maxGen;
+  drawnChart = chartKey();
+}
+
+function chartKey() {
+  const maxGen = (snap && snap.max_generations) || Number($("f-gens").value) || 200;
+  return `${$("chart").clientWidth}x${$("chart").clientHeight}:${maxGen}:${snap ? snap.history.length : 0}`;
+}
+
+function drawHist() {
+  const host = $("hist");
+  const w = host.clientWidth, h = host.clientHeight;
+  if (w < 60 || h < 40) return;
+  const bins = (snap && snap.hist_bins) || new Array(20).fill(0);
+  const m = { l: 30, r: 8, t: 8, b: 22 };
+  const pw = w - m.l - m.r, ph = h - m.t - m.b;
+  const top = Math.max(...bins);
+  const ymax = Math.max(10, Math.ceil(top / 10) * 10);
+  const Y = (c) => m.t + (1 - c / ymax) * ph;
+  const bw = pw / bins.length;
+  let s = `<svg width="${w}" height="${h}" xmlns="http://www.w3.org/2000/svg">`;
+  for (const v of [0, ymax / 2, ymax]) {
+    s += `<line x1="${m.l}" x2="${w - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e2e2"/>`;
+    s += `<text x="${m.l - 4}" y="${Y(v) + 4}" text-anchor="end" ${FONT}>${Math.round(v)}</text>`;
+  }
+  bins.forEach((c, i) => {
+    if (c > 0) {
+      s += `<rect x="${(m.l + i * bw + 1).toFixed(1)}" y="${Y(c).toFixed(1)}" width="${(bw - 2).toFixed(1)}" ` +
+           `height="${(m.t + ph - Y(c)).toFixed(1)}" fill="#4a7bd0" stroke="#1a3a8a"/>`;
+    }
+  });
+  for (let v = 0; v <= 100; v += 20) {
+    const x = m.l + (v / 100) * pw;
+    s += `<text x="${x}" y="${m.t + ph + 14}" text-anchor="middle" ${FONT}>${v}</text>`;
+  }
+  s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="none" stroke="#808080"/>`;
+  s += "</svg>";
+  host.innerHTML = s;
+  drawnHist = histKey();
+}
+
+function histKey() {
+  return `${$("hist").clientWidth}x${$("hist").clientHeight}:${snap && snap.hist_bins ? snap.hist_bins.join(",") : ""}`;
+}
+
+/* ------------------------------------------------------------------ Best Individual tab */
+const ICON = { program: "P", loop: "L", if: "?", swap: "S", load: "R", store: "W", halt: "H" };
+
+function buildTree(node) {
+  const wrap = document.createElement("div");
+  wrap.className = "tnode";
+  const row = document.createElement("div");
+  row.className = "trow";
+  const kids = node.children || [];
+  const tog = document.createElement("span");
+  tog.className = "tog" + (kids.length ? "" : " none");
+  tog.textContent = "-";
+  const ic = document.createElement("span");
+  ic.className = "ic " + node.kind;
+  ic.textContent = ICON[node.kind] || "?";
+  const label = document.createElement("span");
+  label.className = "tlabel";
+  label.textContent = node.text;
+  row.append(tog, ic, label);
+  wrap.appendChild(row);
+  if (kids.length) {
+    const box = document.createElement("div");
+    box.className = "tchildren";
+    kids.forEach((k) => box.appendChild(buildTree(k)));
+    wrap.appendChild(box);
+    tog.onclick = () => {
+      const hidden = box.style.display === "none";
+      box.style.display = hidden ? "" : "none";
+      tog.textContent = hidden ? "-" : "+";
+    };
+  }
+  return wrap;
+}
+
+function esc(t) {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function fmtArr(a) { return "[" + a.join(", ") + "]"; }
+
+function renderBest() {
+  if (!best) {
+    $("tree").innerHTML = '<div class="empty">No experiment yet. Press Start.</div>';
+    $("pseudo").textContent = "";
+    $("tree-legend").textContent = "Genome Tree";
+    $("cases-body").innerHTML = "";
+    $("cases-summary").textContent = "";
+    $("cases-which").querySelector('option[value="held"]').disabled = true;
+    $("cases-which").value = "train";
+    return;
+  }
+  $("tree-legend").textContent =
+    `Genome Tree (Best Individual #${best.algo_id}, found in generation ${best.generation}, ` +
+    `${best.size} nodes, depth ${best.depth})`;
+  const tree = $("tree");
+  tree.innerHTML = "";
+  tree.appendChild(buildTree(best.tree));
+  $("pseudo").innerHTML = esc(best.pseudo).replace(/\b(for|if|swap|halt)\b/g, '<span class="kw">$1</span>');
+
+  const sel = $("cases-which");
+  const heldReady = best.held_cases !== null;
+  sel.querySelector('option[value="held"]').disabled = !heldReady;
+  if (!heldReady && sel.value === "held") sel.value = "train";
+  renderCases();
+}
+
+function renderCases() {
+  if (!best) return;
+  const which = $("cases-which").value;
+  const rows = which === "held" ? best.held_cases : best.train_cases;
+  if (!rows) return;
+  const failuresOnly = $("cases-fail").checked;
+  let html = "";
+  let passed = 0, faults = 0, corr = 0;
+  rows.forEach((r, i) => {
+    if (r.passed) passed++;
+    faults += r.soft_faults;
+    corr += r.correctness;
+    if (failuresOnly && r.passed) return;
+    const abnormal = r.status !== "HALT" ? ` <span class="bad">${r.status}</span>` : "";
+    html += `<tr class="${r.passed ? "" : "fail"}"><td class="c-n">${i + 1}</td>` +
+      `<td class="mono">${fmtArr(r.input)}</td><td class="mono">${fmtArr(r.expected)}</td>` +
+      `<td class="mono">${fmtArr(r.output)}</td><td class="c-r">${r.ops}</td>` +
+      `<td class="c-r">${r.soft_faults}</td>` +
+      `<td>${r.passed ? '<span class="ok">&#10003; sorted</span>' : '<span class="bad">&#10007; wrong</span>'}${abnormal}</td></tr>`;
+  });
+  $("cases-body").innerHTML = html ||
+    '<tr><td colspan="7" style="padding:10px;color:#808080">No failures. Every case is sorted.</td></tr>';
+  $("cases-summary").textContent =
+    `Fully sorted: ${passed} of ${rows.length}     Average correctness: ${(corr / rows.length).toFixed(2)}     Soft faults: ${faults}`;
+}
+$("cases-which").onchange = renderCases;
+$("cases-fail").onchange = renderCases;
+
+async function loadBest() {
+  try {
+    const r = await api("/api/best");
+    best = r.best;
+    renderBest();
+  } catch (e) { /* the next poll tries again */ }
 }
 
 /* ------------------------------------------------------------------ drawing the whole page */
@@ -281,6 +439,10 @@ function render() {
   $("v-mean").textContent = fmt(snap.mean_fitness);
   $("v-corr").textContent = fmt(snap.best_correctness);
   $("v-size").textContent = snap.best_size === null ? "-" : snap.best_size;
+  $("v-depth").textContent = snap.best_depth === null ? "-" : snap.best_depth;
+  $("v-ops").textContent = fmt(snap.best_ops, 1);
+  $("v-faults").textContent = snap.best_faults === null
+    ? "-" : `${snap.best_faults}  (${(snap.best_faults / snap.best_cases).toFixed(1)} / case)`;
   $("v-exp").textContent = snap.experiment_id === null ? "-" : "#" + snap.experiment_id;
 
   const sum = snap.summary;
@@ -310,21 +472,25 @@ function render() {
     if (atBottom) logEl.scrollTop = logEl.scrollHeight;
   }
 
-  const size = $("chart").clientWidth + "x" + $("chart").clientHeight + ":" +
-    ((snap && snap.max_generations) || Number($("f-gens").value) || 200);
-  if (snap.history.length !== drawnPoints || size !== drawnSize) drawChart();
+  // The Best Individual data changes only when the best program changes (or a run ends).
+  const key = snap.run_serial + ":" + snap.best_version;
+  if (key !== bestKey) {
+    bestKey = key;
+    if (snap.best_version === 0) { best = null; renderBest(); } else { loadBest(); }
+  }
+
+  if (activeTab === "evo") {
+    if (chartKey() !== drawnChart) drawChart();
+    if (histKey() !== drawnHist) drawHist();
+  }
 }
 
 /* ------------------------------------------------------------------ start up */
-let connectionLost = false;
-
 async function poll() {
   try {
     snap = await api("/api/state");
-    if (connectionLost) { connectionLost = false; }
     render();
   } catch (e) {
-    connectionLost = true;
     $("s-state").textContent = "Cannot reach the engine server. Is app.py still running?";
   }
 }
@@ -356,7 +522,8 @@ async function init() {
   }
   await poll();
   setInterval(poll, 400);
-  window.addEventListener("resize", () => { if (snap) drawChart(); });
+  window.addEventListener("resize", () => { drawnChart = ""; drawnHist = ""; if (snap) render(); });
   drawChart();
+  drawHist();
 }
 init();

@@ -102,6 +102,12 @@ def state():
     return runner.snapshot()
 
 
+@app.get("/api/best")
+def best():
+    """Genome tree, pseudo code and test cases of the best individual so far."""
+    return {"best": runner.best_individual()}
+
+
 @app.post("/api/start")
 def start(p: Params):
     try:

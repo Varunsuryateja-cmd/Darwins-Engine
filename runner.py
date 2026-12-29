@@ -16,13 +16,62 @@ import threading
 import time
 
 from evolution import Config, run
+from render import best_view, case_rows
 from storage import ExperimentStore
+from vm import VM
 
 IDLE_STATES = ("idle", "finished", "stopped", "failed")
+HIST_BINS = 20            # the fitness histogram: 20 bars, each 5 points wide (0 to 100)
 
 
 class Conflict(Exception):
     """The control does not make sense in the current state."""
+
+
+class _Watcher:
+    """Sits between the engine and the database recorder.
+
+    It passes every call on to the recorder, and keeps what the screen needs: the
+    fitness histogram and the best genome with its test cases. It only reads. It
+    never touches the random number generator.
+    """
+
+    def __init__(self, runner, inner):
+        self.runner = runner
+        self.inner = inner
+        self.train = None
+        self.held = None
+        self.vm = None
+        self.last_genome = None
+
+    @property
+    def experiment_id(self):
+        return self.inner.experiment_id
+
+    def begin(self, config, train, held, ds_hash):
+        self.inner.begin(config, train, held, ds_hash)
+        self.train, self.held = train, held
+        self.vm = VM(allow_store=config.allow_store, oob_policy=config.oob_policy)
+
+    def generation(self, gen, pop, evals, stats):
+        self.inner.generation(gen, pop, evals, stats)
+        bins = [0] * HIST_BINS
+        for e in evals:
+            bins[min(HIST_BINS - 1, max(0, int(e.fitness // 5)))] += 1
+        view = None
+        for ind, ev in zip(pop, evals):
+            if ind.algo_id == stats.best_algo_id:
+                if ev.genome != self.last_genome:            # only when the best changed
+                    view = best_view(ev, ind.algo_id, gen, self.train, self.vm)
+                    self.last_genome = ev.genome
+                break
+        self.runner._pending = {"bins": bins, "view": view}
+
+    def finish(self, result):
+        self.inner.finish(result)
+
+    def abort(self, reason):
+        self.inner.abort(reason)
 
 
 class Runner:
@@ -31,6 +80,7 @@ class Runner:
         self.cond = threading.Condition()
         self.state = "idle"
         self.thread = None
+        self.run_serial = 0              # counts runs, so the page can tell them apart
         self._clear()
 
     # ------------------------------------------------------------------ helpers
@@ -51,6 +101,10 @@ class Runner:
         self.t_start = None
         self.t_end = None
         self.last_best = None
+        self.hist_bins = None
+        self.best = None             # what the Best Individual tab shows
+        self.best_version = 0
+        self._pending = None
 
     def _log(self, text):
         """Add a log line. Call with self.cond held."""
@@ -98,6 +152,7 @@ class Runner:
 
     def _launch(self, config, start_paused):
         self._clear()
+        self.run_serial += 1
         self.config = config
         self.pause_requested = start_paused
         self.state = "pausing" if start_paused else "running"
@@ -110,7 +165,7 @@ class Runner:
         store = None
         try:
             store = ExperimentStore(self.db_path)       # SQLite connection lives in this thread
-            self.rec = store.recorder()
+            self.rec = _Watcher(self, store.recorder())
             with self.cond:
                 self._log("Experiment started: Sorting (N=6)")
                 self._log(f"Population size: {config.population_size}")
@@ -143,6 +198,18 @@ class Runner:
             "held_out_correctness": h.avg_correctness,
             "held_out_fitness": h.fitness,
         }
+        # Add the held-out test cases to the Best Individual tab. They exist only now,
+        # because the held-out set is never looked at while evolving.
+        if self.best is None or self.best["genome"] != result.best.genome:
+            view = best_view(result.best, result.best_individual.algo_id,
+                             result.best_individual.birth_generation,
+                             self.rec.train, self.rec.vm)
+        else:
+            view = dict(self.best)
+        view["held_cases"] = case_rows(result.best.program, self.rec.held, self.rec.vm)
+        self.best = view
+        self.best_version += 1
+
         self._log("Held-out test (100 arrays never used in selection): "
                   f"correctness={h.avg_correctness:.2f}  fitness={h.fitness:.2f}")
         self._log(f"Trajectory hash: {result.trajectory_hash}")
@@ -157,6 +224,12 @@ class Runner:
     def _progress(self, stats):
         """Called by the engine after every generation. Returns True to stop the run."""
         with self.cond:
+            if self._pending is not None:                    # data the watcher collected
+                self.hist_bins = self._pending["bins"]
+                if self._pending["view"] is not None:
+                    self.best = self._pending["view"]
+                    self.best_version += 1
+                self._pending = None
             if self.experiment_id is None:
                 self.experiment_id = self.rec.experiment_id
                 self._log(f"Saved to the database as experiment #{self.experiment_id}.")
@@ -197,6 +270,11 @@ class Runner:
             return False
 
     # ----------------------------------------------------------------- snapshot
+    def best_individual(self):
+        """The Best Individual tab's data (tree, pseudo code, test cases), or None."""
+        with self.cond:
+            return self.best
+
     def snapshot(self):
         with self.cond:
             now = time.time()
@@ -209,8 +287,10 @@ class Runner:
                 elapsed = max(0.0, end - self.t_start - paused)
             c = self.config
             last = self.history[-1] if self.history else None
+            b = self.best
             return {
                 "state": self.state,
+                "run_serial": self.run_serial,
                 "experiment_id": self.experiment_id,
                 "config": None if c is None else {
                     "population_size": c.population_size,
@@ -229,6 +309,12 @@ class Runner:
                 "mean_fitness": None if last is None else last[2],
                 "best_correctness": None if last is None else last[3],
                 "best_size": None if last is None else last[4],
+                "best_depth": None if b is None else b["depth"],
+                "best_ops": None if b is None else b["avg_ops"],
+                "best_faults": None if b is None else b["soft_faults"],
+                "best_cases": None if b is None else len(b["train_cases"]),
+                "best_version": self.best_version,
+                "hist_bins": self.hist_bins,
                 "history": list(self.history),
                 "log": list(self.log_lines),
                 "elapsed": elapsed,
