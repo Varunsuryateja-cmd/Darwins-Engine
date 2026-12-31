@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Darwin's Engine</title>
-<link rel="stylesheet" href="/static/style.css?v=2">
+<link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
 <div class="window">
@@ -30,12 +30,23 @@
     <button class="tool" id="b-stop"><svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" fill="#d62020" stroke="#7a0e0e"/></svg><span>Stop</span></button>
     <button class="tool" id="b-step"><svg viewBox="0 0 20 20"><path d="M3 3 L12 10 L3 17 Z" fill="#7a7a7a" stroke="#404040"/><rect x="13" y="3" width="3.5" height="14" fill="#7a7a7a" stroke="#404040"/></svg><span>Step</span></button>
     <span class="tsep"></span>
+    <button class="tool" id="b-verify"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" fill="#f4f4f4" stroke="#404040"/><path d="M5.5 10.5 L8.8 13.8 L14.8 6.5" fill="none" stroke="#1a9a1a" stroke-width="2.2"/></svg><span>Verify</span></button>
+    <button class="tool" id="b-audit"><svg viewBox="0 0 20 20"><rect x="4" y="2.5" width="12" height="15" fill="#fff" stroke="#404040"/><path d="M6.5 6.5 H13.5 M6.5 9.5 H13.5 M6.5 12.5 H11" stroke="#2a4fc0" stroke-width="1.3"/></svg><span>Audit</span></button>
+    <span class="tsep"></span>
     <span class="toolbar-note" id="toolbar-note">Experiment: Sorting (N = 6)</span>
   </div>
+
+  <div class="workarea">
+  <fieldset class="group side">
+    <legend>Experiments</legend>
+    <div class="sunken exp-host winscroll" id="exp-list"></div>
+  </fieldset>
+  <div class="mainarea">
 
   <div class="tabstrip" id="tabstrip">
     <div class="tab active" data-tab="evo">Evolution</div>
     <div class="tab" data-tab="best">Best Individual</div>
+    <div class="tab" data-tab="pop">Population</div>
   </div>
 
   <div class="tabpage">
@@ -130,6 +141,33 @@
       </fieldset>
 
     </div>
+
+    <!-- ===================== Population tab ===================== -->
+    <div class="page pop-grid" id="page-pop">
+      <fieldset class="group p-table">
+        <legend id="pop-legend">Population</legend>
+        <div class="case-tools">
+          <label for="pop-gen">Generation:</label>
+          <input id="pop-gen" type="range" min="0" max="0" value="0">
+          <span id="pop-gen-label" class="pop-gen-label">-</span>
+          <span class="case-summary" id="pop-summary"></span>
+        </div>
+        <div class="sunken table-host winscroll">
+          <table class="cases pop">
+            <thead><tr><th class="c-n">Rank</th><th class="c-r">ID</th><th class="c-r">Fitness</th><th class="c-r">Correct</th><th class="c-r">Avg ops</th><th class="c-r">Size</th><th class="c-r">Faults</th><th>Origin</th><th>Parents</th></tr></thead>
+            <tbody id="pop-body"></tbody>
+          </table>
+        </div>
+      </fieldset>
+      <fieldset class="group p-detail">
+        <legend id="pop-detail-legend">Selected Individual</legend>
+        <div class="pop-info" id="pop-info">Click a row to see its program.</div>
+        <pre class="sunken code winscroll" id="pop-pseudo"></pre>
+      </fieldset>
+    </div>
+
+  </div>
+  </div>
   </div>
 
   <div class="statusbar">
@@ -142,6 +180,6 @@
 </div>
 
 <div id="dialog-host"></div>
-<script src="/static/app.js?v=2"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

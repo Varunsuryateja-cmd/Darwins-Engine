@@ -253,3 +253,38 @@ table.cases tr.fail td { background: #fff0f0; }
 .ok { color: #0a7a0a; font-weight: bold; }
 .bad { color: #b00000; font-weight: bold; }
 .table-host, .tree, .code { scrollbar-color: var(--face) #ebe9e4; }
+
+/* ---------- step 3: experiments tree, population tab, verify/audit ---------- */
+.workarea { flex: 1; min-height: 0; display: flex; gap: 6px; }
+.side { width: 200px; flex: none; display: flex; flex-direction: column; min-height: 0; margin-top: 0; }
+.mainarea { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.exp-host { flex: 1; min-height: 0; margin: 2px; padding: 4px 0; overflow: auto; }
+.exp-row { display: flex; align-items: center; gap: 5px; padding: 1px 6px; white-space: nowrap; cursor: default; height: 19px; }
+.exp-row.folder { font-weight: bold; padding-left: 4px; }
+.exp-row.child { padding-left: 20px; }
+.exp-row:hover:not(.sel) { background: #eef2fb; }
+.exp-row.sel { background: #0a246a; color: #fff; }
+.exp-row .dot { width: 9px; height: 9px; flex: none; border: 1px solid #404040; }
+.exp-row .dot.completed { background: #2aa02a; }
+.exp-row .dot.stopped { background: #9a9a9a; }
+.exp-row .dot.running { background: #e8c020; }
+.exp-row .dot.failed { background: #d02020; }
+.exp-row .fit { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.exp-empty { color: var(--shadow); padding: 4px 8px; white-space: normal; }
+
+.pop-grid {
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "table detail";
+}
+.p-table { grid-area: table; }
+.p-detail { grid-area: detail; display: flex; flex-direction: column; min-height: 0; }
+.p-detail .code { flex: 1; min-height: 0; margin: 2px; }
+.pop-info { margin: 0 2px 5px; min-height: 32px; line-height: 15px; }
+.case-tools input[type=range] { width: 240px; }
+.pop-gen-label { min-width: 90px; font-variant-numeric: tabular-nums; }
+table.cases.pop tbody tr { cursor: default; }
+table.cases.pop tbody tr:hover td { background: #eef2fb; }
+table.cases.pop tbody tr.sel td { background: #0a246a; color: #fff; }
+table.cases.pop td.mono { font: 12px "Courier New", Courier, monospace; }

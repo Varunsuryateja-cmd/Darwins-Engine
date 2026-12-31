@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import library
 from evolution import Config, ENGINE_VERSION
 from genome import N, NUM_REGISTERS, MAX_LOOP_COUNT
 from runner import Runner, Conflict
@@ -142,6 +143,53 @@ def stop():
     except Conflict as exc:
         raise _conflict(exc)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- saved experiments
+def _saved(fn, *args):
+    """Call a library function and turn its errors into plain HTTP answers."""
+    try:
+        return fn(DB_PATH, *args)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\""))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+@app.get("/api/experiments")
+def experiments():
+    return {"experiments": library.list_experiments(DB_PATH)}
+
+
+@app.get("/api/experiments/{experiment_id}/view")
+def experiment_view(experiment_id: int):
+    return _saved(library.saved_view, experiment_id)
+
+
+@app.get("/api/experiments/{experiment_id}/population")
+def experiment_population(experiment_id: int, generation: int):
+    return {"rows": _saved(library.population_rows, experiment_id, generation)}
+
+
+@app.get("/api/experiments/{experiment_id}/individual/{algo_id}")
+def experiment_individual(experiment_id: int, algo_id: int):
+    return _saved(library.individual_view, experiment_id, algo_id)
+
+
+def _need_idle():
+    if runner.snapshot()["state"] in ("running", "pausing", "paused", "stopping"):
+        raise HTTPException(status_code=409, detail="Wait until the running experiment is finished or stopped.")
+
+
+@app.post("/api/experiments/{experiment_id}/verify")
+def experiment_verify(experiment_id: int):
+    _need_idle()
+    return _saved(library.verify, experiment_id)
+
+
+@app.post("/api/experiments/{experiment_id}/audit")
+def experiment_audit(experiment_id: int):
+    return _saved(library.audit, experiment_id)
 
 
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")

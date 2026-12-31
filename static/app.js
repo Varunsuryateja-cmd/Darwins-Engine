@@ -12,6 +12,12 @@ let shownLog = 0;       // how many log lines are already on screen
 let drawnChart = "";    // charts are redrawn only when something changed
 let drawnHist = "";
 let activeTab = "evo";
+let live = null;        // the running (or last) experiment, straight from /api/state
+let viewing = null;     // a saved experiment opened from the tree: {id, snap, best}
+let exps = [];          // the saved experiments listed in the tree
+let prevState = "", prevExp = null;
+let checking = false;   // Verify or Audit is running
+let popBusy = false, popKey = "", popGen = null, popFollow = true, popSel = null;
 
 /* ------------------------------------------------------------------ talking to the server */
 async function api(path, method = "GET", body = null) {
@@ -84,7 +90,7 @@ function writeForm(c) {
 /* ------------------------------------------------------------------ controls */
 async function act(kind) {
   try {
-    if (kind === "start" || kind === "step") await api("/api/" + kind, "POST", readForm());
+    if (kind === "start" || kind === "step") { await api("/api/" + kind, "POST", readForm()); leaveView(false); }
     else await api("/api/" + kind, "POST");
   } catch (e) {
     msgbox("Darwin's Engine", e.message, "warn");
@@ -98,13 +104,28 @@ function can(kind, state) {
   if (kind === "pause") return state === "running";
   if (kind === "stop") return !idle && state !== "stopping";
   if (kind === "step") return idle || state === "paused";
+  if (kind === "verify" || kind === "audit") {
+    const t = target();
+    if (checking || !t || !t.finished) return false;
+    return kind === "audit" || idle;           // Verify reruns the engine, so wait for a quiet moment
+  }
   return false;
+}
+
+// The experiment that Verify and Audit work on: the opened saved one, or the latest live one.
+function target() {
+  if (viewing) return { id: viewing.id, finished: ["completed", "stopped"].includes(viewing.snap.status) };
+  if (live && live.experiment_id !== null) {
+    return { id: live.experiment_id, finished: ["finished", "stopped"].includes(live.state) };
+  }
+  return null;
 }
 
 function doAction(name) {
   if (name === "reset") { if (info) writeForm(info.defaults); return; }
   if (name === "about") { showAbout(); return; }
-  if (name === "tab-evo" || name === "tab-best") { showTab(name.slice(4)); return; }
+  if (name === "tab-evo" || name === "tab-best" || name === "tab-pop") { showTab(name.slice(4)); return; }
+  if (name === "verify" || name === "audit") { runCheck(name); return; }
   act(name);
 }
 
@@ -112,6 +133,8 @@ $("b-start").onclick = () => act("start");
 $("b-pause").onclick = () => act("pause");
 $("b-stop").onclick = () => act("stop");
 $("b-step").onclick = () => act("step");
+$("b-verify").onclick = () => runCheck("verify");
+$("b-audit").onclick = () => runCheck("audit");
 
 /* ------------------------------------------------------------------ tabs */
 function showTab(name) {
@@ -119,6 +142,8 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
   $("page-evo").classList.toggle("active", name === "evo");
   $("page-best").classList.toggle("active", name === "best");
+  $("page-pop").classList.toggle("active", name === "pop");
+  popKey = "";
   drawnChart = ""; drawnHist = "";          // the charts have a size again: redraw them
   render();
 }
@@ -127,8 +152,8 @@ document.querySelectorAll(".tab").forEach((t) => { t.onclick = () => showTab(t.d
 /* ------------------------------------------------------------------ menus */
 const MENUS = [
   ["File", [["Reset Parameters", "reset"]]],
-  ["Experiment", [["Start", "start"], ["Pause", "pause"], ["Stop", "stop"], ["-"], ["Step", "step"]]],
-  ["View", [["Evolution", "tab-evo"], ["Best Individual", "tab-best"]]],
+  ["Experiment", [["Start", "start"], ["Pause", "pause"], ["Stop", "stop"], ["-"], ["Step", "step"], ["-"], ["Verify", "verify"], ["Audit", "audit"]]],
+  ["View", [["Evolution", "tab-evo"], ["Best Individual", "tab-best"], ["Population", "tab-pop"]]],
   ["Help", [["About Darwin's Engine...", "about"]]],
 ];
 let openMenu = null;
@@ -160,7 +185,7 @@ function toggleMenu(idx, titleEl, forceOpen = false) {
   const dd = document.createElement("div");
   dd.className = "dropdown";
   dd.style.left = titleEl.offsetLeft + "px";
-  const state = snap ? snap.state : "idle";
+  const state = live ? live.state : "idle";
   MENUS[idx][1].forEach(([label, action]) => {
     if (label === "-") {
       const s = document.createElement("div"); s.className = "menu-sep"; dd.appendChild(s); return;
@@ -168,7 +193,7 @@ function toggleMenu(idx, titleEl, forceOpen = false) {
     const it = document.createElement("div");
     it.className = "menu-item";
     let enabled = true;
-    if (["start", "pause", "stop", "step"].includes(action)) enabled = can(action, state);
+    if (["start", "pause", "stop", "step", "verify", "audit"].includes(action)) enabled = can(action, state);
     if (action === "reset") enabled = IDLE.includes(state);
     if (!enabled) it.classList.add("disabled");
     it.textContent = label;
@@ -422,12 +447,17 @@ function clock(sec) {
 function fmt(x, d = 2) { return x === null || x === undefined ? "-" : Number(x).toFixed(d); }
 
 function render() {
-  if (!snap) return;
-  const st = snap.state;
+  if (!live) return;
+  snap = viewing ? viewing.snap : live;
+  const st = live.state;      // the buttons follow the live run; the numbers follow what is shown
 
   for (const [id, kind] of [["b-start", "start"], ["b-pause", "pause"], ["b-stop", "stop"], ["b-step", "step"]]) {
     $(id).disabled = !can(kind, st);
   }
+  $("b-verify").disabled = !can("verify", st);
+  $("b-audit").disabled = !can("audit", st);
+  $("toolbar-note").textContent = viewing
+    ? `Viewing saved experiment #${viewing.id} (read only)` : "Experiment: Sorting (N = 6)";
   $("b-start").querySelector("span").textContent = (st === "paused" || st === "pausing") ? "Resume" : "Start";
 
   const locked = !IDLE.includes(st);
@@ -448,9 +478,10 @@ function render() {
   const sum = snap.summary;
   $("summary").innerHTML = sum
     ? `Held-out test:<br>correctness <b>${fmt(sum.held_out_correctness)}</b>, fitness <b>${fmt(sum.held_out_fitness)}</b>`
-    : (st === "failed" ? "<b>The run failed.</b> See the log." : "");
+    : (snap.state === "failed" || snap.status === "failed" ? "<b>The run failed.</b> See the log." : "");
 
-  $("s-state").textContent = STATUS_TEXT[st] || st;
+  $("s-state").textContent = checking ? "Checking the experiment, please wait..."
+    : viewing ? `Saved experiment #${viewing.id}: ${viewing.snap.status}` : (STATUS_TEXT[st] || st);
   $("s-gen").textContent = "Generation: " + (snap.generation === null ? "-" : snap.generation.toLocaleString());
   $("s-pop").textContent = "Population: " + (snap.population_size === null ? "-" : snap.population_size);
   $("s-best").textContent = "Best Fitness: " + fmt(snap.best_fitness);
@@ -473,22 +504,212 @@ function render() {
   }
 
   // The Best Individual data changes only when the best program changes (or a run ends).
-  const key = snap.run_serial + ":" + snap.best_version;
-  if (key !== bestKey) {
-    bestKey = key;
-    if (snap.best_version === 0) { best = null; renderBest(); } else { loadBest(); }
+  if (viewing) {
+    const vkey = "v" + viewing.id;
+    if (vkey !== bestKey) { bestKey = vkey; best = viewing.best; renderBest(); }
+  } else {
+    const key = snap.run_serial + ":" + snap.best_version;
+    if (key !== bestKey) {
+      bestKey = key;
+      if (snap.best_version === 0) { best = null; renderBest(); } else { loadBest(); }
+    }
+  }
+
+  // The tree on the left changes when a run starts or ends.
+  if (st !== prevState || live.experiment_id !== prevExp) {
+    prevState = st; prevExp = live.experiment_id;
+    refreshExps();
   }
 
   if (activeTab === "evo") {
     if (chartKey() !== drawnChart) drawChart();
     if (histKey() !== drawnHist) drawHist();
   }
+  if (activeTab === "pop") loadPop();
+}
+
+
+/* ------------------------------------------------------------------ the experiments tree */
+async function refreshExps() {
+  try { exps = (await api("/api/experiments")).experiments; } catch (e) { return; }
+  renderExps();
+}
+
+function renderExps() {
+  const host = $("exp-list");
+  host.innerHTML = "";
+  const add = (cls, html, title, onclick) => {
+    const r = document.createElement("div");
+    r.className = "exp-row " + cls;
+    r.innerHTML = html;
+    if (title) r.title = title;
+    if (onclick) r.onclick = onclick;
+    host.appendChild(r);
+    return r;
+  };
+  add("folder" + (viewing ? "" : " sel"), '<span class="dot running"></span>Current run',
+      "The experiment you start from the toolbar", () => leaveView(true));
+  add("folder", "Saved experiments (" + exps.length + ")", "", null);
+  if (!exps.length) {
+    const e = document.createElement("div");
+    e.className = "exp-empty";
+    e.textContent = "Nothing saved yet. Press Start to run your first experiment.";
+    host.appendChild(e);
+  }
+  exps.forEach((x) => {
+    const sel = viewing && viewing.id === x.experiment_id;
+    const fit = x.best_fitness === null || x.best_fitness === undefined ? "-" : x.best_fitness.toFixed(2);
+    add("child" + (sel ? " sel" : ""),
+        `<span class="dot ${x.status}"></span>#${x.experiment_id} &nbsp;seed ${x.evolution_seed}<span class="fit">${fit}</span>`,
+        `Experiment #${x.experiment_id} (${x.status})\nPopulation ${x.population_size}, ` +
+        `${x.generations_completed} of ${x.max_generations} generations\nEvolution seed ${x.evolution_seed}, ` +
+        `dataset seed ${x.dataset_seed}\nSTORE ${x.allow_store ? "on" : "off"}, out-of-bounds: ${x.oob_policy}\n` +
+        `Created ${x.created_at}`,
+        () => openExperiment(x.experiment_id));
+  });
+}
+
+function resetViewState() {
+  shownLog = 0; $("log").textContent = "";
+  drawnChart = ""; drawnHist = "";
+  popKey = ""; popSel = null; popGen = null; popFollow = true;
+}
+
+async function openExperiment(id) {
+  if (live && live.experiment_id === id && !IDLE.includes(live.state)) { leaveView(true); return; }
+  try {
+    const v = await api(`/api/experiments/${id}/view`);
+    viewing = { id, snap: v.snap, best: v.best };
+    // The saved settings go into the form, so Start can repeat or vary that experiment.
+    if (live && IDLE.includes(live.state) && v.snap.config) writeForm(v.snap.config);
+    resetViewState();
+    renderExps();
+    render();
+  } catch (e) {
+    msgbox("Darwin's Engine", e.message, "warn");
+  }
+}
+
+function leaveView(redraw) {
+  if (!viewing) return;
+  viewing = null;
+  resetViewState();
+  if (redraw) { renderExps(); render(); }
+}
+
+/* ------------------------------------------------------------------ Population tab */
+function popTarget() { return viewing ? viewing.id : (live ? live.experiment_id : null); }
+
+function onPopSlider() {
+  const sl = $("pop-gen");
+  popGen = Number(sl.value);
+  popFollow = popGen >= Number(sl.max);
+  loadPop();
+}
+
+function clearPop() {
+  $("pop-body").innerHTML = "";
+  $("pop-gen").disabled = true;
+  $("pop-gen-label").textContent = "-";
+  $("pop-summary").textContent = "No experiment yet.";
+  $("pop-legend").textContent = "Population";
+}
+
+async function loadPop() {
+  const id = popTarget();
+  const max = snap && snap.generation !== null ? snap.generation : null;
+  if (id === null || max === null) { if (popKey !== "none") { popKey = "none"; clearPop(); } return; }
+  const sl = $("pop-gen");
+  sl.disabled = false;
+  sl.max = max;
+  if (popGen === null || popFollow) popGen = max;
+  popGen = Math.min(popGen, max);
+  sl.value = popGen;
+  $("pop-gen-label").textContent = `${popGen} of ${max}`;
+  const key = `${id}:${popGen}:${max}`;
+  if (key === popKey || popBusy) return;
+  popBusy = true;
+  try {
+    const r = await api(`/api/experiments/${id}/population?generation=${popGen}`);
+    popKey = key;
+    drawPop(r.rows, id);
+  } catch (e) { /* the next poll tries again */ }
+  popBusy = false;
+}
+
+function drawPop(rows, id) {
+  $("pop-legend").textContent = `Population (Experiment #${id}, generation ${popGen})`;
+  $("pop-summary").textContent = `${rows.length} programs, best first`;
+  $("pop-body").innerHTML = rows.map((r) =>
+    `<tr data-id="${r.algo_id}" class="${r.algo_id === popSel ? "sel" : ""}">` +
+    `<td class="c-n">${r.rank}</td><td class="c-r">${r.algo_id}</td>` +
+    `<td class="c-r">${r.fitness.toFixed(2)}</td><td class="c-r">${r.correctness.toFixed(2)}</td>` +
+    `<td class="c-r">${r.avg_ops.toFixed(1)}</td><td class="c-r">${r.size}</td>` +
+    `<td class="c-r">${r.soft_faults}</td><td>${r.origin}</td>` +
+    `<td>${r.parent_a === null ? "-" : "#" + r.parent_a}${r.parent_b === null ? "" : " + #" + r.parent_b}</td></tr>`
+  ).join("");
+}
+
+async function onPopClick(ev) {
+  const tr = ev.target.closest("tr");
+  const id = popTarget();
+  if (!tr || id === null) return;
+  popSel = Number(tr.dataset.id);
+  document.querySelectorAll("#pop-body tr").forEach((r) => r.classList.toggle("sel", r === tr));
+  const want = popSel;
+  try {
+    const d = await api(`/api/experiments/${id}/individual/${want}`);
+    if (popSel !== want) return;                // the user already clicked another row
+    const parents = d.parent_a === null ? "none (random start)"
+      : "#" + d.parent_a + (d.parent_b === null ? "" : " and #" + d.parent_b);
+    $("pop-detail-legend").textContent = `Selected Individual #${d.algo_id}`;
+    $("pop-info").innerHTML =
+      `Fitness <b>${d.fitness === null ? "-" : d.fitness.toFixed(2)}</b>, ${d.size} nodes, depth ${d.depth}.<br>` +
+      `Born in generation ${d.birth_generation} by ${d.origin}. Parents: ${parents}.`;
+    $("pop-pseudo").innerHTML = esc(d.pseudo).replace(/\b(for|if|swap|halt)\b/g, '<span class="kw">$1</span>');
+  } catch (e) {
+    $("pop-info").textContent = e.message;
+  }
+}
+
+/* ------------------------------------------------------------------ Verify and Audit */
+async function runCheck(kind) {
+  const t = target();
+  if (!t || !t.finished || checking) return;
+  checking = true;
+  render();
+  try {
+    const r = await api(`/api/experiments/${t.id}/${kind}`, "POST");
+    if (kind === "verify") {
+      if (r.matches) {
+        msgbox(`Verify Experiment #${t.id}`,
+          "Verified.\n\nThe experiment was run again from its saved settings.\n" +
+          "Both runs gave the same trajectory hash:\n" + r.stored_hash);
+      } else {
+        msgbox(`Verify Experiment #${t.id}`,
+          "The rerun gave a DIFFERENT result.\n\nSaved:  " + r.stored_hash + "\nRerun:  " + r.rerun_hash +
+          `\n\nThis experiment was saved with Python ${r.python}. A different Python version can`
+          + "\nproduce different random numbers.", "warn");
+      }
+    } else if (!r.problems.length) {
+      msgbox(`Audit Experiment #${t.id}`,
+        "Audit clean.\n\nThe saved datasets match their hash, every lineage link points to a real\n" +
+        "genome, and the best genome gives the same numbers when run again.");
+    } else {
+      msgbox(`Audit Experiment #${t.id}`,
+        "The audit found " + r.problems.length + " problem(s):\n\n- " + r.problems.join("\n- "), "warn");
+    }
+  } catch (e) {
+    msgbox("Darwin's Engine", e.message, "warn");
+  }
+  checking = false;
+  render();
 }
 
 /* ------------------------------------------------------------------ start up */
 async function poll() {
   try {
-    snap = await api("/api/state");
+    live = await api("/api/state");
     render();
   } catch (e) {
     $("s-state").textContent = "Cannot reach the engine server. Is app.py still running?";
@@ -520,6 +741,8 @@ async function init() {
   } catch (e) {
     msgbox("Darwin's Engine", "Cannot reach the engine server.\nStart it with:  python app.py", "warn");
   }
+  $("pop-gen").oninput = onPopSlider;
+  $("pop-body").onclick = onPopClick;
   await poll();
   setInterval(poll, 400);
   window.addEventListener("resize", () => { drawnChart = ""; drawnHist = ""; if (snap) render(); });

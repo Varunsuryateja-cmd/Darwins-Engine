@@ -214,9 +214,10 @@ class RunRecorder:
 class ExperimentStore:
     def __init__(self, path="darwins_engine.db"):
         self.path = path
-        self.conn = sqlite3.connect(path)
+        self.conn = sqlite3.connect(path, timeout=30)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")   # the screen can read while a run writes
         self.conn.executescript(SCHEMA)
         self.conn.commit()
 
