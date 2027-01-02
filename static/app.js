@@ -16,7 +16,10 @@ let live = null;        // the running (or last) experiment, straight from /api/
 let viewing = null;     // a saved experiment opened from the tree: {id, snap, best}
 let exps = [];          // the saved experiments listed in the tree
 let prevState = "", prevExp = null;
+let prevAblKey = "";
 let checking = false;   // Verify or Audit is running
+let abl = null;         // the ablation runner, straight from /api/ablation/state
+let ablList = [], ablShown = null, ablFollow = true, ablKey = "", ablBusy = false, ablData = null, ablBuilt = false;
 let popBusy = false, popKey = "", popGen = null, popFollow = true, popSel = null;
 
 /* ------------------------------------------------------------------ talking to the server */
@@ -98,8 +101,11 @@ async function act(kind) {
   await poll();
 }
 
+function ablRunning() { return !!abl && ["running", "stopping"].includes(abl.state); }
+
 function can(kind, state) {
   const idle = IDLE.includes(state);
+  if (ablRunning() && ["start", "step", "verify"].includes(kind)) return false;
   if (kind === "start") return idle || state === "paused" || state === "pausing";
   if (kind === "pause") return state === "running";
   if (kind === "stop") return !idle && state !== "stopping";
@@ -124,7 +130,7 @@ function target() {
 function doAction(name) {
   if (name === "reset") { if (info) writeForm(info.defaults); return; }
   if (name === "about") { showAbout(); return; }
-  if (name === "tab-evo" || name === "tab-best" || name === "tab-pop") { showTab(name.slice(4)); return; }
+  if (name === "tab-evo" || name === "tab-best" || name === "tab-pop" || name === "tab-abl") { showTab(name.slice(4)); return; }
   if (name === "verify" || name === "audit") { runCheck(name); return; }
   act(name);
 }
@@ -143,7 +149,8 @@ function showTab(name) {
   $("page-evo").classList.toggle("active", name === "evo");
   $("page-best").classList.toggle("active", name === "best");
   $("page-pop").classList.toggle("active", name === "pop");
-  popKey = "";
+  $("page-abl").classList.toggle("active", name === "abl");
+  popKey = ""; ablKey = "";
   drawnChart = ""; drawnHist = "";          // the charts have a size again: redraw them
   render();
 }
@@ -153,7 +160,7 @@ document.querySelectorAll(".tab").forEach((t) => { t.onclick = () => showTab(t.d
 const MENUS = [
   ["File", [["Reset Parameters", "reset"]]],
   ["Experiment", [["Start", "start"], ["Pause", "pause"], ["Stop", "stop"], ["-"], ["Step", "step"], ["-"], ["Verify", "verify"], ["Audit", "audit"]]],
-  ["View", [["Evolution", "tab-evo"], ["Best Individual", "tab-best"], ["Population", "tab-pop"]]],
+  ["View", [["Evolution", "tab-evo"], ["Best Individual", "tab-best"], ["Population", "tab-pop"], ["Ablation", "tab-abl"]]],
   ["Help", [["About Darwin's Engine...", "about"]]],
 ];
 let openMenu = null;
@@ -515,6 +522,10 @@ function render() {
     }
   }
 
+  // The tree also changes whenever an ablation makes another run.
+  const ak = abl ? `${abl.ablation_id}:${abl.done}:${abl.state}` : "";
+  if (ak !== prevAblKey) { prevAblKey = ak; refreshExps(); }
+
   // The tree on the left changes when a run starts or ends.
   if (st !== prevState || live.experiment_id !== prevExp) {
     prevState = st; prevExp = live.experiment_id;
@@ -526,6 +537,7 @@ function render() {
     if (histKey() !== drawnHist) drawHist();
   }
   if (activeTab === "pop") loadPop();
+  if (activeTab === "abl") renderAbl();
 }
 
 
@@ -706,10 +718,144 @@ async function runCheck(kind) {
   render();
 }
 
+
+/* ------------------------------------------------------------------ Ablation tab */
+function buildAblVariants() {
+  if (ablBuilt || !abl) return;
+  ablBuilt = true;
+  $("abl-variants").innerHTML = '<div>Variants to compare:</div>' + abl.variants.map((v) =>
+    `<label class="check"><input type="checkbox" id="av-${v.key}" checked> ${v.label}</label>`).join("");
+}
+
+async function startAblation() {
+  const variants = (abl ? abl.variants : []).map((v) => v.key).filter((k) => $("av-" + k).checked);
+  try {
+    await api("/api/ablation/start", "POST", {
+      seeds: parseInt($("a-seeds").value, 10), first_seed: parseInt($("a-first").value, 10),
+      population_size: parseInt($("a-pop").value, 10), max_generations: parseInt($("a-gens").value, 10),
+      dataset_seed: parseInt($("a-dseed").value, 10), variants,
+    });
+    ablFollow = true; ablKey = "";
+  } catch (e) {
+    msgbox("Darwin's Engine", variants.length ? e.message : "Pick at least one variant.", "warn");
+  }
+  await poll();
+}
+
+async function refreshAblList() {
+  try { ablList = (await api("/api/ablations")).ablations; } catch (e) { return; }
+  const pick = $("abl-pick");
+  pick.innerHTML = ablList.length ? "" : '<option value="">(no ablations yet)</option>';
+  ablList.forEach((a) => {
+    const o = document.createElement("option");
+    o.value = a.ablation_id;
+    o.textContent = `#${a.ablation_id}  ${a.seeds} seeds x ${a.variants.length} variants, pop ${a.population_size}, ` +
+                    `${a.max_generations} gens (${a.status})`;
+    pick.appendChild(o);
+  });
+  if (ablShown !== null) pick.value = ablShown;
+}
+
+async function loadAbl(id) {
+  if (id === null || Number.isNaN(id) || ablBusy) return;
+  ablBusy = true;
+  try {
+    ablData = await api(`/api/ablations/${id}`);
+    ablShown = id;
+    drawAbl();
+  } catch (e) { /* the next poll tries again */ }
+  ablBusy = false;
+}
+
+function drawAbl() {
+  const d = ablData;
+  if (!d) return;
+  const m = d.ablation;
+  $("abl-legend").textContent = `Results (Ablation #${m.ablation_id})`;
+  $("abl-info").textContent =
+    `Population ${m.population_size}, ${m.max_generations} generations, dataset seed ${m.dataset_seed}, ` +
+    `seeds ${m.seeds[0]} to ${m.seeds[m.seeds.length - 1]}`;
+  $("abl-sum-body").innerHTML = d.summary.map((x) =>
+    `<tr><td>${x.label}</td><td class="c-r">${x.runs}</td>` +
+    `<td class="c-r">${x.solved_train} of ${x.runs}</td><td class="c-r">${x.solved_held} of ${x.runs}</td>` +
+    `<td class="c-r">${fmt(x.mean_fitness)}</td><td class="c-r">${fmt(x.mean_held_correctness)}</td>` +
+    `<td class="c-r">${fmt(x.mean_size, 1)}</td></tr>`).join("");
+  $("abl-runs-body").innerHTML = d.runs.map((r) =>
+    `<tr data-id="${r.experiment_id}"><td>${r.variant}</td><td class="c-r">${r.seed}</td>` +
+    `<td class="c-r">#${r.experiment_id}</td><td class="c-r">${fmt(r.best_fitness)}</td>` +
+    `<td class="c-r">${fmt(r.train_correctness)}</td><td class="c-r">${fmt(r.held_correctness)}</td>` +
+    `<td class="c-r">${r.size === null ? "-" : r.size}</td><td>${r.status}</td></tr>`).join("");
+}
+
+function onAblRun(ev) {
+  const tr = ev.target.closest("tr");
+  if (!tr) return;
+  showTab("evo");
+  openExperiment(Number(tr.dataset.id));
+}
+
+async function copyAbl() {
+  const d = ablData;
+  if (!d) return;
+  const m = d.ablation, f = (x, n = 2) => (x === null || x === undefined ? "-" : Number(x).toFixed(n));
+  const lines = [
+    `Ablation #${m.ablation_id}: population ${m.population_size}, ${m.max_generations} generations, ` +
+    `dataset seed ${m.dataset_seed}, evolution seeds ${m.seeds.join(", ")}`,
+    "Variant | Runs | Sorted all training | Sorted all held-out | Mean best fitness | Mean held-out correctness | Mean size",
+    ...d.summary.map((x) => `${x.label} | ${x.runs} | ${x.solved_train} | ${x.solved_held} | ` +
+      `${f(x.mean_fitness)} | ${f(x.mean_held_correctness)} | ${f(x.mean_size, 1)}`),
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(lines);
+    msgbox("Darwin's Engine", "The results were copied to the clipboard.");
+  } catch (e) {
+    msgbox("Results", lines);
+  }
+}
+
+function renderAbl() {
+  if (!abl) return;
+  buildAblVariants();
+  const running = ablRunning();
+  const idleLive = live && IDLE.includes(live.state);
+  $("a-start").disabled = running || !idleLive || checking;
+  $("a-stop").disabled = abl.state !== "running";
+  ["a-seeds", "a-first", "a-pop", "a-gens", "a-dseed"].forEach((id) => { $(id).disabled = running; });
+  abl.variants.forEach((v) => { $("av-" + v.key).disabled = running; });
+
+  const c = abl.current;
+  let text = "Ready.", frac = 0;
+  if (abl.total) frac = (abl.done + (c && c.max_generations ? c.generation / c.max_generations : 0)) / abl.total;
+  if (abl.state === "running" || abl.state === "stopping") {
+    const label = c ? (abl.variants.find((v) => v.key === c.variant) || { label: c.variant }).label : "";
+    text = (abl.state === "stopping" ? "Stopping after this generation...\n" : "") +
+      `Run ${Math.min(abl.total, abl.done + 1)} of ${abl.total}` +
+      (c ? `: ${label}, seed ${c.seed}, generation ${c.generation} of ${c.max_generations}` : "") +
+      `\nTime: ${clock(abl.elapsed)}`;
+  } else if (abl.state === "finished") { text = `Finished: ${abl.done} runs in ${clock(abl.elapsed)}.`; frac = 1; }
+  else if (abl.state === "stopped") { text = `Stopped after ${abl.done} finished runs.`; }
+  else if (abl.state === "failed") { text = "The ablation failed:\n" + (abl.error || ""); }
+  $("abl-progress").textContent = text;
+  $("abl-fill").style.width = Math.round(Math.min(1, frac) * 100) + "%";
+  if (!ablBuilt) return;
+
+  // Keep the list and the results current. The run that is being made follows along.
+  const key = `${abl.ablation_id}:${abl.done}:${abl.state}`;
+  if (key !== ablKey) {
+    ablKey = key;
+    refreshAblList().then(() => {
+      if (ablFollow && abl.ablation_id !== null) loadAbl(abl.ablation_id);
+      else if (ablShown === null && ablList.length) { ablFollow = false; loadAbl(ablList[0].ablation_id); }
+      else if (ablShown !== null) loadAbl(ablShown);
+    });
+  }
+}
+
 /* ------------------------------------------------------------------ start up */
 async function poll() {
   try {
     live = await api("/api/state");
+    try { abl = await api("/api/ablation/state"); } catch (e) { /* keep the last one */ }
     render();
   } catch (e) {
     $("s-state").textContent = "Cannot reach the engine server. Is app.py still running?";
@@ -742,6 +888,11 @@ async function init() {
     msgbox("Darwin's Engine", "Cannot reach the engine server.\nStart it with:  python app.py", "warn");
   }
   $("pop-gen").oninput = onPopSlider;
+  $("a-start").onclick = startAblation;
+  $("a-stop").onclick = () => api("/api/ablation/stop", "POST").then(poll);
+  $("abl-pick").onchange = () => { ablFollow = false; loadAbl(Number($("abl-pick").value)); };
+  $("abl-copy").onclick = copyAbl;
+  $("abl-runs-body").onclick = onAblRun;
   $("pop-body").onclick = onPopClick;
   await poll();
   setInterval(poll, 400);

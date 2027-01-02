@@ -288,3 +288,25 @@ table.cases.pop tbody tr { cursor: default; }
 table.cases.pop tbody tr:hover td { background: #eef2fb; }
 table.cases.pop tbody tr.sel td { background: #0a246a; color: #fff; }
 table.cases.pop td.mono { font: 12px "Courier New", Courier, monospace; }
+
+/* ---------- step 4: ablation tab ---------- */
+.abl-grid {
+  gap: 8px;
+  grid-template-columns: 270px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "setup right";
+}
+.a-setup { grid-area: setup; overflow: auto; }
+.a-right { grid-area: right; display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
+.a-results { flex: none; }
+.a-runs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.abl-sum { min-height: 96px; flex: none; }
+.abl-sum table.cases th { white-space: normal; }
+.abl-variants { margin: 8px 2px 4px; display: flex; flex-direction: column; gap: 5px; }
+.abl-buttons { display: flex; gap: 8px; margin: 8px 2px; }
+.abl-progress { margin: 8px 2px 4px; min-height: 32px; line-height: 15px; }
+.abl-bar { height: 16px; margin: 0 2px 8px; padding: 2px; }
+.abl-fill { height: 100%; width: 0; background: #0a246a; }
+.abl-note { margin: 6px 2px; color: #404040; line-height: 15px; }
+.case-tools .btn { padding: 2px 10px; min-width: 0; }
+.case-tools select#abl-pick { min-width: 250px; }

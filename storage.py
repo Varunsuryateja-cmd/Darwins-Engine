@@ -103,6 +103,23 @@ CREATE TABLE IF NOT EXISTS generations (
     PRIMARY KEY (experiment_id, generation)
 );
 
+CREATE TABLE IF NOT EXISTS ablations (
+    ablation_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at       TEXT NOT NULL,
+    status           TEXT NOT NULL,           -- running | completed | stopped | failed
+    population_size  INTEGER NOT NULL,
+    max_generations  INTEGER NOT NULL,
+    dataset_seed     INTEGER NOT NULL,
+    seeds_json       TEXT NOT NULL,
+    variants_json    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ablation_runs (
+    ablation_id    INTEGER NOT NULL REFERENCES ablations(ablation_id),
+    variant        TEXT NOT NULL,
+    evolution_seed INTEGER NOT NULL,
+    experiment_id  INTEGER NOT NULL REFERENCES experiments(experiment_id),
+    PRIMARY KEY (ablation_id, variant, evolution_seed)
+);
 CREATE TABLE IF NOT EXISTS population (
     experiment_id  INTEGER NOT NULL,
     generation     INTEGER NOT NULL,

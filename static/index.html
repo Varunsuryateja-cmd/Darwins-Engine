@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Darwin's Engine</title>
-<link rel="stylesheet" href="/static/style.css?v=3">
+<link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
 <div class="window">
@@ -47,6 +47,7 @@
     <div class="tab active" data-tab="evo">Evolution</div>
     <div class="tab" data-tab="best">Best Individual</div>
     <div class="tab" data-tab="pop">Population</div>
+    <div class="tab" data-tab="abl">Ablation</div>
   </div>
 
   <div class="tabpage">
@@ -166,6 +167,55 @@
       </fieldset>
     </div>
 
+    <!-- ===================== Ablation tab ===================== -->
+    <div class="page abl-grid" id="page-abl">
+      <fieldset class="group a-setup">
+        <legend>Ablation Setup</legend>
+        <div class="form" id="abl-form">
+          <label for="a-seeds">Seeds per variant:</label><input id="a-seeds" type="number" min="1" max="30" value="5">
+          <label for="a-first">First seed:</label><input id="a-first" type="number" min="0" value="1">
+          <label for="a-pop">Population size:</label><input id="a-pop" type="number" min="10" max="300" value="100">
+          <label for="a-gens">Max generations:</label><input id="a-gens" type="number" min="1" max="2000" value="200">
+          <label for="a-dseed">Dataset seed:</label><input id="a-dseed" type="number" min="0" value="1">
+        </div>
+        <div class="abl-variants" id="abl-variants"></div>
+        <div class="abl-buttons">
+          <button class="btn" id="a-start">Start Ablation</button>
+          <button class="btn" id="a-stop">Stop</button>
+        </div>
+        <div class="abl-progress" id="abl-progress">Ready.</div>
+        <div class="abl-bar sunken"><div class="abl-fill" id="abl-fill"></div></div>
+        <p class="abl-note">Every variant runs on the same seeds and the same data, so the only difference between groups is the rule being tested. Each run is saved as a normal experiment.</p>
+      </fieldset>
+
+      <div class="a-right">
+        <fieldset class="group a-results">
+          <legend id="abl-legend">Results</legend>
+          <div class="case-tools">
+            <label for="abl-pick">Show:</label>
+            <select id="abl-pick"></select>
+            <button class="btn" id="abl-copy">Copy as Text</button>
+            <span class="case-summary" id="abl-info"></span>
+          </div>
+          <div class="sunken table-host winscroll abl-sum">
+            <table class="cases">
+              <thead><tr><th>Variant</th><th class="c-r">Runs</th><th class="c-r">Sorted all 40 training</th><th class="c-r">Sorted all 100 held-out</th><th class="c-r">Mean best fitness</th><th class="c-r">Mean held-out correct</th><th class="c-r">Mean size</th></tr></thead>
+              <tbody id="abl-sum-body"></tbody>
+            </table>
+          </div>
+        </fieldset>
+        <fieldset class="group a-runs">
+          <legend>Runs (click a row to open the experiment)</legend>
+          <div class="sunken table-host winscroll">
+            <table class="cases pop">
+              <thead><tr><th>Variant</th><th class="c-r">Seed</th><th class="c-r">Experiment</th><th class="c-r">Best fitness</th><th class="c-r">Train correct</th><th class="c-r">Held-out correct</th><th class="c-r">Size</th><th>Status</th></tr></thead>
+              <tbody id="abl-runs-body"></tbody>
+            </table>
+          </div>
+        </fieldset>
+      </div>
+    </div>
+
   </div>
   </div>
   </div>
@@ -180,6 +230,6 @@
 </div>
 
 <div id="dialog-host"></div>
-<script src="/static/app.js?v=3"></script>
+<script src="/static/app.js?v=4"></script>
 </body>
 </html>

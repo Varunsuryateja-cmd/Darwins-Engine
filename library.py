@@ -6,6 +6,7 @@ touches the random number generator or changes a saved experiment.
 import datetime
 from contextlib import closing
 
+import ablation
 from evolution import Config
 from fitness import evaluate
 from genome_parser import parse_genome
@@ -170,3 +171,13 @@ def audit(db_path, experiment_id):
         if e["status"] not in FINISHED:
             raise ValueError("Only finished experiments can be audited.")
         return {"problems": store.audit(experiment_id)}
+
+
+def list_ablations(db_path):
+    with closing(ExperimentStore(db_path)) as store:
+        return ablation.list_all(store)
+
+
+def ablation_result(db_path, ablation_id):
+    with closing(ExperimentStore(db_path)) as store:
+        return ablation.result(store, ablation_id)

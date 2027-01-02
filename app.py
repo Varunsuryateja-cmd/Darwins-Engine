@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import ablation
 import library
 from evolution import Config, ENGINE_VERSION
 from genome import N, NUM_REGISTERS, MAX_LOOP_COUNT
@@ -33,6 +34,7 @@ DB_PATH = str(BASE / "darwins_engine.db")
 
 app = FastAPI(title="Darwin's Engine")
 runner = Runner(DB_PATH)
+ablations = ablation.AblationRunner(DB_PATH)
 
 
 class Params(BaseModel):
@@ -57,6 +59,11 @@ class Params(BaseModel):
             allow_store=self.allow_store,
             oob_policy=self.oob_policy,
         )
+
+
+def _no_ablation():
+    if ablations.running():
+        raise HTTPException(status_code=409, detail="An ablation is running. Wait for it or stop it first.")
 
 
 def _conflict(exc: Conflict):
@@ -111,6 +118,7 @@ def best():
 
 @app.post("/api/start")
 def start(p: Params):
+    _no_ablation()
     try:
         runner.start(p.to_config())
     except Conflict as exc:
@@ -129,6 +137,7 @@ def pause():
 
 @app.post("/api/step")
 def step(p: Params):
+    _no_ablation()
     try:
         runner.step(p.to_config())
     except Conflict as exc:
@@ -190,6 +199,52 @@ def experiment_verify(experiment_id: int):
 @app.post("/api/experiments/{experiment_id}/audit")
 def experiment_audit(experiment_id: int):
     return _saved(library.audit, experiment_id)
+
+
+# ---------------------------------------------------------------------- ablation
+class AblationParams(BaseModel):
+    seeds: int = Field(5, ge=1, le=30)
+    first_seed: int = Field(1, ge=0, le=2**31 - 1)
+    population_size: int = Field(100, ge=10, le=300)
+    max_generations: int = Field(200, ge=1, le=2000)
+    dataset_seed: int = Field(1, ge=0, le=2**31 - 1)
+    variants: list[Literal["baseline", "store_on", "terminate"]] = Field(min_length=1, max_length=3)
+
+
+@app.get("/api/ablation/state")
+def ablation_state():
+    return ablations.snapshot()
+
+
+@app.post("/api/ablation/start")
+def ablation_start(p: AblationParams):
+    if runner.snapshot()["state"] in ("running", "pausing", "paused", "stopping"):
+        raise HTTPException(status_code=409, detail="Wait until the running experiment is finished or stopped.")
+    variants = list(dict.fromkeys(p.variants))
+    if p.seeds * len(variants) > 60:
+        raise HTTPException(status_code=409, detail="At most 60 runs per ablation.")
+    try:
+        ablations.start(list(range(p.first_seed, p.first_seed + p.seeds)), variants,
+                        p.population_size, p.max_generations, p.dataset_seed)
+    except ablation.AblationBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"ok": True}
+
+
+@app.post("/api/ablation/stop")
+def ablation_stop():
+    ablations.stop()
+    return {"ok": True}
+
+
+@app.get("/api/ablations")
+def ablation_list():
+    return {"ablations": library.list_ablations(DB_PATH)}
+
+
+@app.get("/api/ablations/{ablation_id}")
+def ablation_get(ablation_id: int):
+    return _saved(library.ablation_result, ablation_id)
 
 
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
